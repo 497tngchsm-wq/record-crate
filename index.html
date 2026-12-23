@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>My record crate</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--wall:#1f4a4c;--ink:#f3f7f4;--card:#fbfbf7;--text:#182221;--tab:#ffd23f;--size:min(72vw,52vh,440px)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--wall);color:var(--ink);font:18px "Barlow Condensed","Arial Narrow",sans-serif}
+#crate{position:fixed;inset:0 44px 0 0;touch-action:none;perspective:1100px;cursor:grab;user-select:none;-webkit-user-select:none}
+.rec{position:absolute;left:calc(50% - var(--size)/2);bottom:calc(64px + env(safe-area-inset-bottom));width:var(--size);transform-origin:50% 100%;box-shadow:0 -3px 14px #0007;background:var(--card);color:var(--text)}
+.cap{height:38px;padding:0 10px;display:flex;align-items:center;gap:10px;white-space:nowrap;overflow:hidden}
+.cap b,.cap span{overflow:hidden;text-overflow:ellipsis}
+.cap b{font-weight:700;flex:0 1 auto;max-width:55%}
+.cap span{flex:1}
+.art{height:var(--size);background:#2a3534;color:#dfe6e3;display:grid;place-items:center;text-align:center;position:relative;font-size:28px}
+.art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+#status{position:fixed;left:12px;right:56px;top:calc(10px + env(safe-area-inset-top));text-align:center}
+#foot{position:fixed;left:0;right:44px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:18px;align-items:center}
+button,a{font:inherit;color:var(--ink);background:none;border:0;cursor:pointer}
+#az{position:fixed;right:0;top:env(safe-area-inset-top);bottom:env(safe-area-inset-bottom);width:44px;display:flex;flex-direction:column;touch-action:none;background:#0003}
+#az button{flex:1;min-height:0;font-weight:600;font-size:min(16px,2.8vh)}
+#az button.on{background:var(--tab);color:var(--text)}
+#az button.none{opacity:.3}
+#big{position:fixed;top:40%;left:calc(50% - 22px);transform:translate(-50%,-50%);font-size:150px;font-weight:700;background:var(--tab);color:var(--text);width:190px;text-align:center;display:none;z-index:999;pointer-events:none}
+:focus-visible{outline:3px solid var(--tab)}
+</style>
+</head>
+<body>
+<div id="crate" tabindex="0" aria-label="Record crate"></div>
+<div id="status" role="status">Fetching your records…</div>
+<div id="foot"><button id="prev">Back</button><span id="count"></span><button id="next">Next</button><a id="link" target="_blank" rel="noopener">Open on Discogs</a></div>
+<nav id="az" aria-label="Jump to artist letter"></nav>
+<div id="big"></div>
+<script>
+let saved='';try{saved=localStorage.getItem('crateToken')||''}catch{}
+const TOKEN=saved||(prompt('Paste your Discogs personal token')||'').trim();
+try{localStorage.setItem('crateToken',TOKEN)}catch{}
+const API='https://api.discogs.com';
+const $=id=>document.getElementById(id);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+let recs=[],pos=0,target=0,nodes=new Map(),years=store.get('crateYears',{});
+
+async function get(path){
+  for(let tries=0;;tries++){
+    try{
+      const r=await fetch(API+path+(path.includes('?')?'&':'?')+'token='+TOKEN);
+      if(r.ok)return await r.json();
+      if(r.status===401){try{localStorage.removeItem('crateToken')}catch{}}
+      if(r.status!==429)throw Object.assign(new Error('Discogs returned error '+r.status),{fatal:r.status<500});
+    }catch(e){if(e.fatal||tries>4)throw e}
+    if(tries>6)throw new Error('Discogs is busy');
+    await sleep(15000);
+  }
+}
+const clean=n=>n.replace(/\s\(\d+\)/g,'').replace(/\*/g,'').trim();
+const key=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/^the\s+/i,'').toLowerCase();
+const letter=r=>{const c=key(r.artist)[0]||'';return c>='a'&&c<='z'?c.toUpperCase():'#'};
+const yearOf=r=>years[r.master]||r.year||9999;
+
+function sortAll(){
+  const cur=recs[Math.round(pos)]?.iid;
+  recs.sort((a,b)=>(letter(a)==='#'?0:1)-(letter(b)==='#'?0:1)
+    ||key(a.artist).localeCompare(key(b.artist))||yearOf(a)-yearOf(b)||a.title.localeCompare(b.title));
+  const i=recs.findIndex(r=>r.iid===cur);
+  pos=target=Math.max(0,i);
+  nodes.forEach(n=>n.remove());nodes.clear();
+  const have=new Set(recs.map(letter));
+  [...$('az').children].forEach(b=>b.classList.toggle('none',!have.has(b.textContent)));
+  draw();
+}
+function make(r){
+  const el=document.createElement('div');el.className='rec';
+  el.innerHTML='<div class="cap"><b></b><span></span><small></small></div><div class="art"><p></p></div>';
+  el.querySelector('b').textContent=r.artist;
+  el.querySelector('span').textContent=r.title;
+  el.querySelector('small').textContent=yearOf(r)===9999?'':yearOf(r);
+  el.querySelector('p').textContent=r.title;
+  if(r.img){const im=new Image();im.alt=r.artist+', '+r.title;im.src=r.img;im.onerror=()=>im.remove();el.querySelector('.art').append(im)}
+  $('crate').append(el);return el;
+}
+function draw(){
+  if(!recs.length)return;
+  const from=Math.max(0,Math.floor(pos)-1),to=Math.min(recs.length-1,Math.floor(pos)+8);
+  nodes.forEach((n,i)=>{if(i<from||i>to){n.remove();nodes.delete(i)}});
+  for(let i=from;i<=to;i++){
+    let n=nodes.get(i);if(!n){n=make(recs[i]);nodes.set(i,n)}
+    const d=i-pos;
+    n.style.transform=d>=0?`translate3d(0,${-d*44}px,${-d*55}px)`:`rotateX(${Math.max(d,-1)*88}deg)`;
+    n.style.opacity=d<0?Math.max(0,1+d):Math.min(1,8-d);
+    n.style.zIndex=500-(i-from);
+  }
+  const i=Math.round(pos),r=recs[i];
+  $('count').textContent=(i+1)+' of '+recs.length;
+  $('link').href='https://www.discogs.com/release/'+r.id;
+  [...$('az').children].forEach(b=>b.classList.toggle('on',b.textContent===letter(r)));
+}
+const clamp=v=>Math.max(0,Math.min(recs.length-1,v));
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let anim;
+function go(t){
+  target=clamp(Math.round(t));cancelAnimationFrame(anim);
+  const step=()=>{pos+=(target-pos)*(calm?1:.2);if(Math.abs(target-pos)<.005)pos=target;draw();if(pos!==target)anim=requestAnimationFrame(step)};
+  step();
+}
+let drag=null;
+const crate=$('crate');
+crate.onpointerdown=e=>{cancelAnimationFrame(anim);crate.setPointerCapture(e.pointerId);drag={y:e.clientY,p:pos,last:e.clientY,t:e.timeStamp,v:0}};
+crate.onpointermove=e=>{if(!drag)return;drag.v=(e.clientY-drag.last)/Math.max(1,e.timeStamp-drag.t);drag.last=e.clientY;drag.t=e.timeStamp;pos=clamp(drag.p+(e.clientY-drag.y)/60);draw()};
+crate.onpointerup=crate.onpointercancel=e=>{if(!drag)return;const v=e.timeStamp-drag.t<80?drag.v:0;drag=null;go(pos+v*4)};
+let wheel=0;
+crate.addEventListener('wheel',e=>{e.preventDefault();wheel+=e.deltaY;const s=Math.trunc(wheel/40);if(s){wheel-=s*40;go(target+s)}},{passive:false});
+addEventListener('keydown',e=>{
+  const k={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1,PageDown:10,PageUp:-10}[e.key];
+  if(k){e.preventDefault();go(target+k)}else if(/^[a-z]$/i.test(e.key)&&!e.metaKey&&!e.ctrlKey)jump(e.key.toUpperCase());
+});
+$('prev').onclick=()=>go(target-1);$('next').onclick=()=>go(target+1);
+
+const letters='#ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+function jump(l){
+  const want=letters.indexOf(l);
+  let i=recs.findIndex(r=>letters.indexOf(letter(r))>=want);
+  if(i<0)i=recs.length-1;
+  cancelAnimationFrame(anim);pos=target=i;draw();
+}
+for(const l of letters){const b=document.createElement('button');b.textContent=l;b.onclick=()=>jump(l);$('az').append(b)}
+const az=$('az');
+function scrub(e){
+  const box=az.getBoundingClientRect();
+  const l=letters[Math.max(0,Math.min(26,Math.floor((e.clientY-box.top)/box.height*27)))];
+  $('big').textContent=l;$('big').style.display='block';jump(l);
+}
+az.onpointerdown=e=>{az.setPointerCapture(e.pointerId);scrub(e)};
+az.onpointermove=e=>{if(az.hasPointerCapture(e.pointerId))scrub(e)};
+az.onpointerup=az.onpointercancel=()=>$('big').style.display='none';
+
+async function load(){
+  recs=store.get('crateRecs',[]);
+  if(recs.length){sortAll();$('status').textContent='Checking for new records…'}
+  const {username}=await get('/oauth/identity');
+  const all=[];
+  for(let page=1,pages=1;page<=pages;page++){
+    const d=await get(`/users/${encodeURIComponent(username)}/collection/folders/0/releases?per_page=100&page=${page}`);
+    pages=d.pagination.pages;
+    for(const x of d.releases){
+      const b=x.basic_information;
+      const artist=b.artists.map((a,i)=>clean(a.anv||a.name)+(i<b.artists.length-1?(a.join===','?', ':' '+(a.join||'&')+' '):'')).join('');
+      all.push({iid:x.instance_id,id:x.id,master:b.master_id,artist,title:b.title,year:b.year,img:b.cover_image||b.thumb});
+    }
+    $('status').textContent=`Fetching page ${page} of ${pages}…`;
+  }
+  recs=all;store.set('crateRecs',recs);sortAll();
+  if(!recs.length){$('status').textContent='Your Discogs collection is empty. Add a record there, then reload.';return}
+  // Reissues carry the pressing year, so look up each album's original year.
+  const todo=[...new Set(recs.map(r=>r.master).filter(m=>m&&!(m in years)))];
+  for(let n=0;n<todo.length;n++){
+    $('status').textContent=`Finding original release years: ${n+1} of ${todo.length}`;
+    try{years[todo[n]]=(await get('/masters/'+todo[n])).year||0;store.set('crateYears',years)}catch{}
+    await sleep(1100);
+    if((n+1)%50===0&&!drag)sortAll();
+  }
+  if(todo.length&&!drag)sortAll();
+  $('status').textContent='';
+}
+load().catch(e=>{$('status').textContent=`Couldn’t reach Discogs (${e.message}). Check your connection and token, then reload.`});
+</script>
+</body>
+</html>

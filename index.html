@@ -65,7 +65,7 @@ const letter=r=>{const c=key(r.artist)[0]||'';return c>='a'&&c<='z'?c.toUpperCas
 const yearOf=r=>years[r.master]||r.year||9999;
 
 function sortAll(){
-  const cur=recs[Math.round(pos)]?.iid;
+  const cur=Math.round(pos)>0?recs[Math.round(pos)]?.iid:undefined;
   full.sort((a,b)=>(letter(a)==='#'?0:1)-(letter(b)==='#'?0:1)
     ||key(a.artist).localeCompare(key(b.artist))||yearOf(a)-yearOf(b)||a.title.localeCompare(b.title));
   const words=key($('q').value.trim()).split(/\s+/);

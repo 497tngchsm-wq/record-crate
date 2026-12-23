@@ -7,7 +7,7 @@
 <title>My record crate</title>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--wall:#1f4a4c;--ink:#f3f7f4;--card:#fbfbf7;--text:#182221;--tab:#ffd23f;--size:min(72vw,52vh,440px)}
+:root{--wall:#000;--ink:#f3f7f4;--card:#fbfbf7;--text:#182221;--tab:#ffd23f;--size:min(72vw,52vh,440px)}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;overflow:hidden;background:var(--wall);color:var(--ink);font:18px "Barlow Condensed","Arial Narrow",sans-serif}
 #crate{position:fixed;inset:0 44px 0 0;touch-action:none;perspective:1100px;cursor:grab;user-select:none;-webkit-user-select:none}
@@ -18,9 +18,10 @@ html,body{height:100%;overflow:hidden;background:var(--wall);color:var(--ink);fo
 .cap span{flex:1}
 .art{height:var(--size);background:#2a3534;color:#dfe6e3;display:grid;place-items:center;text-align:center;position:relative;font-size:28px}
 .art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
-#status{position:fixed;left:12px;right:56px;top:calc(10px + env(safe-area-inset-top));text-align:center}
+#q{position:fixed;left:12px;right:56px;width:calc(100% - 68px);top:calc(10px + env(safe-area-inset-top));height:40px;padding:0 12px;border:1px solid #555;border-radius:6px;background:#161616;color:var(--ink);font:inherit}
+#status{position:fixed;left:12px;right:56px;top:calc(56px + env(safe-area-inset-top));text-align:center}
 #foot{position:fixed;left:0;right:44px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:18px;align-items:center}
-button,a{font:inherit;color:var(--ink);background:none;border:0;cursor:pointer}
+button{font:inherit;color:var(--ink);background:none;border:0;cursor:pointer}
 #az{position:fixed;right:0;top:env(safe-area-inset-top);bottom:env(safe-area-inset-bottom);width:44px;display:flex;flex-direction:column;touch-action:none;background:#0003}
 #az button{flex:1;min-height:0;font-weight:600;font-size:min(16px,2.8vh)}
 #az button.on{background:var(--tab);color:var(--text)}
@@ -31,8 +32,9 @@ button,a{font:inherit;color:var(--ink);background:none;border:0;cursor:pointer}
 </head>
 <body>
 <div id="crate" tabindex="0" aria-label="Record crate"></div>
+<input id="q" type="search" placeholder="Search artist or title" aria-label="Search artist or title" autocomplete="off" enterkeyhint="search">
 <div id="status" role="status">Fetching your records…</div>
-<div id="foot"><button id="prev">Back</button><span id="count"></span><button id="next">Next</button><a id="link" target="_blank" rel="noopener">Open on Discogs</a></div>
+<div id="foot"><span id="count"></span></div>
 <nav id="az" aria-label="Jump to artist letter"></nav>
 <div id="big"></div>
 <script>
@@ -43,7 +45,7 @@ const API='https://api.discogs.com';
 const $=id=>document.getElementById(id);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
-let recs=[],pos=0,target=0,nodes=new Map(),years=store.get('crateYears',{});
+let full=[],recs=[],pos=0,target=0,nodes=new Map(),years=store.get('crateYears',{});
 
 async function get(path){
   for(let tries=0;;tries++){
@@ -64,8 +66,10 @@ const yearOf=r=>years[r.master]||r.year||9999;
 
 function sortAll(){
   const cur=recs[Math.round(pos)]?.iid;
-  recs.sort((a,b)=>(letter(a)==='#'?0:1)-(letter(b)==='#'?0:1)
+  full.sort((a,b)=>(letter(a)==='#'?0:1)-(letter(b)==='#'?0:1)
     ||key(a.artist).localeCompare(key(b.artist))||yearOf(a)-yearOf(b)||a.title.localeCompare(b.title));
+  const words=key($('q').value.trim()).split(/\s+/);
+  recs=full.filter(r=>{const t=key(r.artist+' '+r.title);return words.every(w=>t.includes(w))});
   const i=recs.findIndex(r=>r.iid===cur);
   pos=target=Math.max(0,i);
   nodes.forEach(n=>n.remove());nodes.clear();
@@ -84,7 +88,7 @@ function make(r){
   $('crate').append(el);return el;
 }
 function draw(){
-  if(!recs.length)return;
+  if(!recs.length){$('count').textContent=full.length?'No matches. Try another artist or title.':'';[...$('az').children].forEach(b=>b.classList.remove('on'));return}
   const from=Math.max(0,Math.floor(pos)-1),to=Math.min(recs.length-1,Math.floor(pos)+8);
   nodes.forEach((n,i)=>{if(i<from||i>to){n.remove();nodes.delete(i)}});
   for(let i=from;i<=to;i++){
@@ -96,7 +100,6 @@ function draw(){
   }
   const i=Math.round(pos),r=recs[i];
   $('count').textContent=(i+1)+' of '+recs.length;
-  $('link').href='https://www.discogs.com/release/'+r.id;
   [...$('az').children].forEach(b=>b.classList.toggle('on',b.textContent===letter(r)));
 }
 const clamp=v=>Math.max(0,Math.min(recs.length-1,v));
@@ -114,14 +117,17 @@ crate.onpointermove=e=>{if(!drag)return;drag.v=(e.clientY-drag.last)/Math.max(1,
 crate.onpointerup=crate.onpointercancel=e=>{if(!drag)return;const v=e.timeStamp-drag.t<80?drag.v:0;drag=null;go(pos+v*4)};
 let wheel=0;
 crate.addEventListener('wheel',e=>{e.preventDefault();wheel+=e.deltaY;const s=Math.trunc(wheel/40);if(s){wheel-=s*40;go(target+s)}},{passive:false});
+$('q').oninput=()=>{cancelAnimationFrame(anim);recs=[];sortAll()};
+$('q').onkeydown=e=>{if(e.key==='Enter')$('q').blur()};
 addEventListener('keydown',e=>{
+  if(e.target===$('q'))return;
   const k={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1,PageDown:10,PageUp:-10}[e.key];
   if(k){e.preventDefault();go(target+k)}else if(/^[a-z]$/i.test(e.key)&&!e.metaKey&&!e.ctrlKey)jump(e.key.toUpperCase());
 });
-$('prev').onclick=()=>go(target-1);$('next').onclick=()=>go(target+1);
 
 const letters='#ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 function jump(l){
+  if(!recs.length)return;
   const want=letters.indexOf(l);
   let i=recs.findIndex(r=>letters.indexOf(letter(r))>=want);
   if(i<0)i=recs.length-1;
@@ -139,8 +145,8 @@ az.onpointermove=e=>{if(az.hasPointerCapture(e.pointerId))scrub(e)};
 az.onpointerup=az.onpointercancel=()=>$('big').style.display='none';
 
 async function load(){
-  recs=store.get('crateRecs',[]);
-  if(recs.length){sortAll();$('status').textContent='Checking for new records…'}
+  full=store.get('crateRecs',[]);
+  if(full.length){sortAll();$('status').textContent='Checking for new records…'}
   const {username}=await get('/oauth/identity');
   const all=[];
   for(let page=1,pages=1;page<=pages;page++){
@@ -153,18 +159,16 @@ async function load(){
     }
     $('status').textContent=`Fetching page ${page} of ${pages}…`;
   }
-  recs=all;store.set('crateRecs',recs);sortAll();
-  if(!recs.length){$('status').textContent='Your Discogs collection is empty. Add a record there, then reload.';return}
+  full=all;store.set('crateRecs',full);sortAll();$('status').textContent='';
+  if(!full.length){$('status').textContent='Your Discogs collection is empty. Add a record there, then reload.';return}
   // Reissues carry the pressing year, so look up each album's original year.
-  const todo=[...new Set(recs.map(r=>r.master).filter(m=>m&&!(m in years)))];
+  const todo=[...new Set(full.map(r=>r.master).filter(m=>m&&!(m in years)))];
   for(let n=0;n<todo.length;n++){
-    $('status').textContent=`Finding original release years: ${n+1} of ${todo.length}`;
     try{years[todo[n]]=(await get('/masters/'+todo[n])).year||0;store.set('crateYears',years)}catch{}
     await sleep(1100);
     if((n+1)%50===0&&!drag)sortAll();
   }
   if(todo.length&&!drag)sortAll();
-  $('status').textContent='';
 }
 load().catch(e=>{$('status').textContent=`Couldn’t reach Discogs (${e.message}). Check your connection and token, then reload.`});
 </script>

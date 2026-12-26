@@ -25,6 +25,9 @@ html,body{height:100%;overflow:hidden;background:var(--wall);color:var(--ink);fo
 #status{position:fixed;left:12px;right:56px;top:calc(56px + env(safe-area-inset-top));text-align:center}
 #foot{position:fixed;left:0;right:44px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:18px;align-items:center}
 button{font:inherit;color:var(--ink);background:none;border:0;cursor:pointer}
+#views{display:flex;border:1px solid #555;border-radius:6px;overflow:hidden}
+#views button{padding:6px 12px}
+#views button[aria-pressed=true]{background:var(--tab);color:var(--text)}
 #az{position:fixed;right:0;top:env(safe-area-inset-top);bottom:env(safe-area-inset-bottom);width:44px;display:flex;flex-direction:column;touch-action:none;background:#0003}
 #az button{flex:1;min-height:0;font-weight:600;font-size:min(16px,2.8vh)}
 #az button.on{background:var(--tab);color:var(--text)}
@@ -38,7 +41,7 @@ button{font:inherit;color:var(--ink);background:none;border:0;cursor:pointer}
 <input id="q" type="search" placeholder="Search artist or title" aria-label="Search artist or title" autocomplete="off" enterkeyhint="search">
 <button id="clear" type="button" aria-label="Clear search" hidden>×</button>
 <div id="status" role="status">Fetching your records…</div>
-<div id="foot"><span id="count"></span></div>
+<div id="foot"><div id="views"><button type="button" data-view="mine" aria-pressed="true">Collection</button><button type="button" data-view="wants" aria-pressed="false">Want list</button></div><span id="count"></span></div>
 <nav id="az" aria-label="Jump to artist letter"></nav>
 <div id="big"></div>
 <script>
@@ -49,7 +52,8 @@ const API='https://api.discogs.com';
 const $=id=>document.getElementById(id);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
-let full=[],recs=[],pos=0,target=0,nodes=new Map(),years=store.get('crateYears',{});
+const lists={mine:store.get('crateRecs',[]),wants:store.get('crateWants',[])};
+let view='mine',busy='Fetching your records…',full=lists.mine,recs=[],pos=0,target=0,nodes=new Map(),years=store.get('crateYears',{});
 
 async function get(path){
   for(let tries=0;;tries++){
@@ -149,25 +153,46 @@ az.onpointerdown=e=>{az.setPointerCapture(e.pointerId);scrub(e)};
 az.onpointermove=e=>{if(az.hasPointerCapture(e.pointerId))scrub(e)};
 az.onpointerup=az.onpointercancel=()=>$('big').style.display='none';
 
-async function load(){
-  full=store.get('crateRecs',[]);
-  if(full.length){sortAll();$('status').textContent='Checking for new records…'}
-  const {username}=await get('/oauth/identity');
+function note(){
+  $('status').textContent=busy||(full.length?'':view==='mine'
+    ?'Your Discogs collection is empty. Add a record there, then reload.'
+    :'Your want list is empty. Add a record on Discogs, then reload.');
+}
+function show(v){
+  view=v;full=lists[v];
+  cancelAnimationFrame(anim);recs=[];pos=target=0;sortAll();note();
+  document.querySelectorAll('#views button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===v));
+}
+document.querySelectorAll('#views button').forEach(b=>b.onclick=()=>show(b.dataset.view));
+
+async function fetchList(path,field,label){
   const all=[];
   for(let page=1,pages=1;page<=pages;page++){
-    const d=await get(`/users/${encodeURIComponent(username)}/collection/folders/0/releases?per_page=100&page=${page}`);
+    const d=await get(`${path}?per_page=100&page=${page}`);
     pages=d.pagination.pages;
-    for(const x of d.releases){
+    for(const x of d[field]){
       const b=x.basic_information;
       const artist=b.artists.map((a,i)=>clean(a.anv||a.name)+(i<b.artists.length-1?(a.join===','?', ':' '+(a.join||'&')+' '):'')).join('');
-      all.push({iid:x.instance_id,id:x.id,master:b.master_id,artist,title:b.title,year:b.year,img:b.cover_image||b.thumb});
+      all.push({iid:x.instance_id||'w'+x.id,id:x.id,master:b.master_id,artist,title:b.title,year:b.year,img:b.cover_image||b.thumb});
     }
-    $('status').textContent=`Fetching page ${page} of ${pages}…`;
+    busy=`Fetching ${label}, page ${page} of ${pages}…`;note();
   }
-  full=all;store.set('crateRecs',full);sortAll();$('status').textContent='';
-  if(!full.length){$('status').textContent='Your Discogs collection is empty. Add a record there, then reload.';return}
+  return all;
+}
+function update(v,cacheKey,all){
+  lists[v]=all;store.set(cacheKey,all);
+  if(view===v){full=all;sortAll()}
+}
+async function load(){
+  if(full.length){sortAll();busy='Checking for new records…'}
+  note();
+  const {username}=await get('/oauth/identity');
+  const user='/users/'+encodeURIComponent(username);
+  update('mine','crateRecs',await fetchList(user+'/collection/folders/0/releases','releases','collection'));
+  update('wants','crateWants',await fetchList(user+'/wants','wants','want list'));
+  busy='';note();
   // Reissues carry the pressing year, so look up each album's original year.
-  const todo=[...new Set(full.map(r=>r.master).filter(m=>m&&!(m in years)))];
+  const todo=[...new Set([...lists.mine,...lists.wants].map(r=>r.master).filter(m=>m&&!(m in years)))];
   for(let n=0;n<todo.length;n++){
     try{years[todo[n]]=(await get('/masters/'+todo[n])).year||0;store.set('crateYears',years)}catch{}
     await sleep(1100);
@@ -175,7 +200,7 @@ async function load(){
   }
   if(todo.length&&!drag)sortAll();
 }
-load().catch(e=>{$('status').textContent=`Couldn’t reach Discogs (${e.message}). Check your connection and token, then reload.`});
+load().catch(e=>{busy=`Couldn’t reach Discogs (${e.message}). Check your connection and token, then reload.`;note()});
 </script>
 </body>
 </html>

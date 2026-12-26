@@ -120,9 +120,10 @@ function go(t){
 }
 let drag=null;
 const crate=$('crate');
-crate.onpointerdown=e=>{cancelAnimationFrame(anim);crate.setPointerCapture(e.pointerId);drag={y:e.clientY,p:pos,last:e.clientY,t:e.timeStamp,v:0}};
-crate.onpointermove=e=>{if(!drag)return;drag.v=(e.clientY-drag.last)/Math.max(1,e.timeStamp-drag.t);drag.last=e.clientY;drag.t=e.timeStamp;pos=clamp(drag.p+(e.clientY-drag.y)/60);draw()};
-crate.onpointerup=crate.onpointercancel=e=>{if(!drag)return;const v=e.timeStamp-drag.t<80?drag.v:0;drag=null;go(pos+v*4)};
+const openRelease=r=>{if(r)open('https://www.discogs.com/release/'+r.id,'_blank','noopener,noreferrer')};
+crate.onpointerdown=e=>{cancelAnimationFrame(anim);crate.setPointerCapture(e.pointerId);drag={rec:[...nodes].find(([,n])=>n.contains(e.target))?.[0],x:e.clientX,moved:false,y:e.clientY,p:pos,last:e.clientY,t:e.timeStamp,v:0}};
+crate.onpointermove=e=>{if(!drag)return;if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>8)drag.moved=true;if(!drag.moved)return;drag.v=(e.clientY-drag.last)/Math.max(1,e.timeStamp-drag.t);drag.last=e.clientY;drag.t=e.timeStamp;pos=clamp(drag.p+(e.clientY-drag.y)/60);draw()};
+crate.onpointerup=crate.onpointercancel=e=>{if(!drag)return;if(e.type==='pointerup'&&e.button===0&&!drag.moved)openRelease(recs[drag.rec]);const v=e.timeStamp-drag.t<80?drag.v:0;drag=null;go(pos+v*4)};
 let wheel=0;
 crate.addEventListener('wheel',e=>{e.preventDefault();wheel+=e.deltaY;const s=Math.trunc(wheel/40);if(s){wheel-=s*40;go(target+s)}},{passive:false});
 $('clear').onclick=()=>{$('q').value='';$('q').oninput();$('q').focus()};
@@ -130,6 +131,7 @@ $('q').oninput=()=>{$('clear').hidden=!$('q').value;cancelAnimationFrame(anim);r
 $('q').onkeydown=e=>{if(e.key==='Enter')$('q').blur()};
 addEventListener('keydown',e=>{
   if(e.target===$('q'))return;
+  if(e.key==='Enter'&&e.target===crate){openRelease(recs[Math.round(pos)]);return}
   const k={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1,PageDown:10,PageUp:-10}[e.key];
   if(k){e.preventDefault();go(target+k)}else if(/^[a-z]$/i.test(e.key)&&!e.metaKey&&!e.ctrlKey)jump(e.key.toUpperCase());
 });
